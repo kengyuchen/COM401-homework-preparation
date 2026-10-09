@@ -1,0 +1,17 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[codz]
+
+# C extensions
+*.so
+
+# Distribution / packaging
+.Python
+build/
+out/
+
+# MacOS
+.DS_Store
+
+# Data files (student lists, Moodle grading worksheets, grades)
+*.csv
