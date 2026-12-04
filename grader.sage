@@ -1,7 +1,7 @@
 ####################
 # Author: Keng-Yu Chen
 # Email: keng-yu.chen@epfl.ch
-# Last modified: 2026-10-09
+# Last modified: 2026-12-04
 ####################
 
 from argparse import ArgumentParser, RawDescriptionHelpFormatter
@@ -60,6 +60,7 @@ def find_dir_with_pattern(root_dir, pattern, return_full = True):
                 return name
     return None
 
+
 def sage_import(module_name, func_name='*'):
     '''
     Import a function from a .sage (or .py) file into the global namespace,
@@ -113,6 +114,61 @@ def round_to_quarter_up(x):
     s = f"{rounded:.2f}"
     return float(s)
 
+def find_submission(answer_dir, participant_number, student_id):
+    '''
+    Locate a student's submission in a Moodle download, with or without
+    one folder per student.
+
+    Arguments:
+        answer_dir: directory of submissions downloaded from Moodle (not
+            searched recursively). Either one subdirectory per student whose
+            name contains their participant number (old format), or all
+            submitted files directly in answer_dir, each named
+            "<Full Name>_<participant number>_assignsubmission_file_<file>"
+            (new format).
+        participant_number: Moodle participant number of the student, e.g.
+            "123456". If None, nothing is searched.
+        student_id: student ID number, used for the expected answer file
+            name <ID>-answers.sage and the comment file name.
+
+    Returns:
+        A pair (answer_file, comment_relpath):
+            answer_file: full path of the student's <ID>-answers.sage. If the
+                student submitted, but no file has this name, a path that
+                does not exist, so that grading raises FileNotFoundError.
+            comment_relpath: path of the comment file relative to output_dir:
+                <Moodle folder name>/<ID>-comments.txt (old format), or
+                <Full Name>_<participant number>_<ID>-comments.txt (new format),
+                so that the comments can be uploaded back to Moodle.
+        (None, None) if participant_number is None or the student has no
+        submission.
+
+    Warning:
+        The participant number is matched as "_<participant number>_", and
+        the file name as "_<ID>-answers.sage", so "12" does not match "123"
+        and ID "111" does not match a file "9111-answers.sage".
+    '''
+    if participant_number is None:
+        return None, None
+    tag = f"_{participant_number}_"
+    expected = f"{student_id}-answers.sage"
+    prefix = None
+    for name in sorted(os.listdir(answer_dir)):
+        if tag not in name:
+            continue
+        full = os.path.join(answer_dir, name)
+        if os.path.isdir(full):                      # old: one folder per student
+            return (os.path.join(full, expected),
+                    os.path.join(name, f"{student_id}-comments.txt"))
+        prefix = name[: name.index(tag) + len(tag)]  # new: all files in one folder
+        if name.endswith("_" + expected):
+            return full, f"{prefix}{student_id}-comments.txt"
+    if prefix is not None:
+        # Submitted, but no file named <ID>-answers.sage: let grading raise
+        # FileNotFoundError, as in the old format.
+        return os.path.join(answer_dir, expected), f"{prefix}{student_id}-comments.txt"
+    return None, None
+
 def main():
     '''
     Grade all students and write their grades and comment files.
@@ -158,7 +214,7 @@ def main():
         "student_grading_worksheet",
         type = str,
         help = "student grading worksheet in csv exported from Moodle.",
-        default = "Grades-COM-401-Parameters HW1.csv",
+        default = "student_grading_worksheet.csv",
     )
     parser.add_argument(
         "student_list",
@@ -170,7 +226,7 @@ def main():
         "answer_dir",
         type = str,
         help = "directory of students' answers.",
-        default = "Answers",
+        default = "answers",
     )
     parser.add_argument(
         "params_dir",
@@ -201,6 +257,12 @@ def main():
         next(reader)
         for row in reader:
             grading_worksheet.append((row[0], row[1], row[2]))
+
+    # Preparse and import each grading file once (not once per student).
+    grade_functions = []
+    for grade_file in args.grade_funcs:
+        sage_import(grade_file, "grade")
+        grade_functions.append(grade)
     
     os.makedirs(args.output_dir, exist_ok=True)
     for student in tqdm(student_list):
@@ -211,49 +273,43 @@ def main():
                 digit_match = re.search(r"\d", worksheet_row[0])
                 if digit_match:
                     participant_number = worksheet_row[0][digit_match.start():]
-        student_ans_dir = find_dir_with_pattern(args.answer_dir, participant_number)
-        if student_ans_dir is None:
+
+        student_ans, comment_relpath = find_submission(args.answer_dir, participant_number, student[2])
+        if student_ans is None:
             continue
-        student_ans = os.path.join(student_ans_dir, f"{student[2]}-answers.sage")
+
         correct_ans = os.path.join(args.params_dir, "answers", f"{student[2]}-answers.sage")
         student_params = os.path.join(args.params_dir, "params", f"{student[2]}", f"{student[2]}-params.sage")
         
         scores = []
         comments = ""
-        remarks = ""
-        grading_error = False
-        for i in range(len(args.grade_funcs)):
-            sage_import(args.grade_funcs[i], "grade")
+        remarks = []
+        for i in range(len(grade_functions)):
+            comments += f"# ---- Exercise {i+1} ----\n"
             try:
-                ex_score, ex_total, ex_comment = grade(student_ans, correct_ans, student_params)
+                ex_score, ex_total, ex_comment = grade_functions[i](student_ans, correct_ans, student_params)
                 scores.append(ex_score / ex_total)
-                comments += f"# ---- Exercise {i+1} ----\n"
                 comments += f"Score: {ex_score} / {ex_total}\n"
                 comments += ex_comment + "\n\n"
             except FileNotFoundError:
-                grading_error = True
-                comments += f"# FileNotFoundError\n"
-                remarks = "FileNotFoundError"
-                print(f"FileNotFoundError for student ID {student[2]} Participant number {participant_number}")
-                break
-            except:
-                grading_error = True
-                comments += f"# Grading Error\n"
-                remarks = "Grading Error"
-                print(f"Grading Error for student ID {student[2]} Participant number {participant_number}")
-                break
-        
-        if not grading_error:
-            score = sum(scores) / len(scores)
-            rounded_score = round_to_quarter_up(score * 5) + 1
-        else:
-            rounded = 1.00
-            rounded_score = float(f"{rounded:.2f}")
-        # Use the same folder name as the Moodle submission, so the comments can be uploaded back.
-        student_ans_dir_short = find_dir_with_pattern(args.answer_dir, participant_number, return_full=False)
-        student_comment_dir = os.path.join(args.output_dir, student_ans_dir_short)
-        os.makedirs(student_comment_dir, exist_ok=True)
-        with open(os.path.join(student_comment_dir, f"{student[2]}-comments.txt"), "w") as f:
+                # Score 0 for this exercise only; the other exercises still count.
+                scores.append(0)
+                comments += "Score: 0 (FileNotFoundError)\n\n"
+                remarks.append(f"FileNotFoundError in Exercise {i+1}")
+                print(f"FileNotFoundError in Exercise {i+1} for student {student[0]} {student[1]} student ID {student[2]} Participant number {participant_number}")
+            except Exception:
+                scores.append(0)
+                comments += "Score: 0 (Grading Error)\n\n"
+                remarks.append(f"Grading Error in Exercise {i+1}")
+                print(f"Grading Error in Exercise {i+1} for student {student[0]} {student[1]} ID {student[2]} Participant number {participant_number}")
+        remarks = "; ".join(remarks)
+
+        score = sum(scores) / len(scores)
+        rounded_score = round_to_quarter_up(score * 5) + 1
+
+        comment_path = os.path.join(args.output_dir, comment_relpath)
+        os.makedirs(os.path.dirname(comment_path), exist_ok=True)
+        with open(comment_path, "w") as f:
             f.write(f"# id = {student[2]}\n")
             f.write(f"# Score: {rounded_score}\n\n")
             f.write(comments)

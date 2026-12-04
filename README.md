@@ -148,9 +148,32 @@ sage grader.sage <student_grading_worksheet> <student_list.csv> <answer_dir> <pa
 * `<output_dir>`: directory to save the output files. Each student's `<ID>-comments.txt` will be saved in a subdirectory.
 * `<grade_func_n>`: grading function files (WITH .py or .sage extension).
 
+
+
+
+* `<student_grading_worksheet>`: grading worksheet (csv) exported from Moodle for the assignment where students submit their answers. It links each student ID to a participant number.
+
+* `<student_list.csv>`: csv file with three columns: First name, Last name, ID numbers.
+    * The first row is the header and will not be used in the grader.
+    
+* `<answer_dir>`: directory of students' answers downloaded from Moodle, in either format:
+    * one subdirectory per student, whose name contains `_<participant number>_` and which contains `<ID>-answers.sage`; or
+    * all files directly in `<answer_dir>`, each named `<Full Name>_<participant number>_assignsubmission_file_<file name>`.
+      
+    
+    In both formats, only the file `<ID>-answers.sage` is graded. A student who submitted files under other names only gets a `FileNotFoundError` for every exercise, i.e. grade `1.0`.
+    
+* `<params_dir>`: the `<output_dir>` of `compiler.py`, with students' parameters under `params/<ID>/` and correct answers in `answers/<ID>-answers.sage`.
+
+* `<output_dir>`: directory to save the output files (see below).
+
+* `<grade_func_n>`: grading function files (WITH .py or .sage extension), one per exercise, in the order of the exercises.
+
 > [!WARNING]
-> * **Participant numbers must all have the same number of digits.** A student's folder in `<answer_dir>` is found by checking whether its name *contains* the participant number, so if the numbers have different lengths, e.g. `12` and `123`, the folder of student `123` can be matched to student `12`.
 > * **Grading function files must be in the current working directory** (the directory where you run `sage grader.sage`). Passing a path such as `dir/grading_basic.sage` does not work.
+> * **Grading function file names must be valid Python module names** (e.g. `hw1_grading_ex1.sage`, no hyphens) and distinct. Each `.sage` file is preparsed once into `<name>.py`, overwriting any existing file of that name.
+
+
 
 The output file structure is as follows.
 
